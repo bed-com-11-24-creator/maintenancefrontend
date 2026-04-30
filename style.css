@@ -1,0 +1,111 @@
+
+body {
+  font-family: Arial, sans-serif;
+  background: #f4f7fb;
+  margin: 0;
+}
+
+
+.header {
+  background: linear-gradient(to right, #3aa6ff, #00c6ff);
+  color: white;
+  text-align: center;
+  padding: 30px 10px;
+  border-bottom-left-radius: 30px;
+  border-bottom-right-radius: 30px;
+}
+
+
+.top-cards {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-top: -30px;
+  flex-wrap: wrap;
+}
+
+.card {
+  background: white;
+  padding: 20px;
+  border-radius: 15px;
+  width: 150px;
+  text-align: center;
+  box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+  transition: 0.3s;
+}
+
+.card:hover {
+  transform: translateY(-5px);
+}
+
+.main {
+  display: flex;
+  gap: 20px;
+  padding: 20px;
+  flex-wrap: wrap;
+}
+
+
+.form-section {
+  flex: 2;
+  background: white;
+  padding: 20px;
+  border-radius: 15px;
+  min-width: 250px;
+}
+
+.form-section input,
+.form-section textarea {
+  width: 100%;
+  margin: 10px 0;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #ccc;
+}
+
+.form-section button {
+  width: 100%;
+  padding: 12px;
+  background: #00c6ff;
+  color: white;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.form-section button:hover {
+  background: #009edb;
+}
+
+.notifications {
+  flex: 1;
+  background: white;
+  padding: 20px;
+  border-radius: 15px;
+  min-width: 200px;
+}
+
+
+.recent {
+  padding: 20px;
+}
+
+.request {
+  background: white;
+  padding: 15px;
+  margin-top: 10px;
+  border-radius: 10px;
+  box-shadow: 0 3px 10px rgba(0,0,0,0.05);
+}
+
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  width: 100%;
+  background: white;
+  display: flex;
+  justify-content: space-around;
+  padding: 15px 0;
+  box-shadow: 0 -5px 10px rgba(0,0,0,0.1);
+}
