@@ -43,7 +43,6 @@ export class AuthModule {
                 <select id="role" required>
                   <option value="student">Student</option>
                   <option value="worker">Maintenance Staff (Worker)</option>
-                  <option value="administrator">Administrator</option>
                 </select>
               </div>
             ` : ''}
@@ -95,7 +94,7 @@ export class AuthModule {
         if (this.mode === 'login') {
           const response = await api.login(email, password);
           api.setToken(response.access_token);
-          this.onLoginSuccess(response.user);
+          this.onLoginSuccess(response.user || response); // ← FIXED: fallback to full response if user is not nested
         } else {
           const name = document.getElementById('name').value;
           const role = document.getElementById('role').value;

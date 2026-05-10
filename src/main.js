@@ -43,11 +43,15 @@ class App {
 
   renderDashboard() {
     this.appElement.innerHTML = '';
-    
-    switch (this.user.role) {
+
+    // Normalize role to lowercase (Oracle returns uppercase)
+    const role = (this.user.role || this.user.ROLE || '').toLowerCase();
+
+    switch (role) {
       case 'student':
         new StudentModule(this.appElement, this.user).render();
         break;
+      case 'admin':
       case 'administrator':
         new AdminModule(this.appElement, this.user).render();
         break;
@@ -55,7 +59,7 @@ class App {
         new WorkerModule(this.appElement, this.user).render();
         break;
       default:
-        console.error('Unknown role:', this.user.role);
+        console.error('Unknown role:', role);
         this.renderLogin();
     }
   }

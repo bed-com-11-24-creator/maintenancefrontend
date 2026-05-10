@@ -1,18 +1,37 @@
 import { api } from '../services/api.js';
 import { Layout } from './layout.js';
 import { toast } from '../services/notifications.js';
+import { NotificationsModule } from './notifications.module.js';
 
 export class StudentModule {
   constructor(container, user) {
     this.container = container;
-    this.user = user;
+    // Normalize user fields from uppercase to lowercase
+    this.user = {
+      id: user.ID || user.id,
+      name: user.FULL_NAME || user.name,
+      email: user.EMAIL || user.email,
+      role: (user.ROLE || user.role || '').toLowerCase(),
+      regNumber: user.REG_NUMBER || user.regNumber,
+      phone: user.PHONE || user.phone,
+    };
     this.activeTab = 'dashboard';
     this.issues = [];
   }
 
   async render() {
+    // Notifications tab — delegate entirely to NotificationsModule
+    if (this.activeTab === 'notifications') {
+      const mod = new NotificationsModule(this.container, this.user, (tab) => {
+        this.activeTab = tab;
+        this.render();
+      });
+      await mod.render();
+      return;
+    }
+
     this.issues = await api.getMyIssues().catch(() => []);
-    
+
     if (this.activeTab === 'dashboard') {
       await this.renderDashboard();
     } else if (this.activeTab === 'requests') {
@@ -21,20 +40,21 @@ export class StudentModule {
 
     // Ensure Modals exist
     if (!document.getElementById('report-modal')) {
-      this.container.innerHTML += this.getModalHtml();
+      const modalWrapper = document.createElement('div');
+      modalWrapper.innerHTML = this.getModalHtml();
+      document.body.appendChild(modalWrapper.firstElementChild);
     }
     if (!document.getElementById('student-details-modal')) {
       const modalWrapper = document.createElement('div');
       modalWrapper.innerHTML = this.getDetailsModalHtml();
       document.body.appendChild(modalWrapper.firstElementChild);
     }
-    
+
     this.setupListeners();
   }
 
   getModalHtml() {
     return `
-      <!-- Report Issue Modal -->
       <div class="modal-overlay" id="report-modal">
         <div class="modal-content">
           <div class="modal-header">
@@ -53,8 +73,10 @@ export class StudentModule {
                 <select id="category" required>
                   <option value="electrical">Electrical</option>
                   <option value="plumbing">Plumbing</option>
+                  <option value="furniture">Furniture</option>
+                  <option value="bathroom">Bathroom</option>
                   <option value="internet">Internet</option>
-                  <option value="carpentry">Carpentry</option>
+                  <option value="security">Security</option>
                   <option value="other">Other</option>
                 </select>
               </div>
@@ -80,9 +102,18 @@ export class StudentModule {
               </div>
             </div>
 
-            <div style="margin-bottom: 1.5rem;">
+            <div style="margin-bottom: 1rem;">
               <label>Description</label>
               <textarea id="description" rows="3" placeholder="Please provide more details..."></textarea>
+            </div>
+
+            <div style="margin-bottom: 1.5rem;">
+              <label>Attach Photo <span style="color: var(--text-muted); font-size: 0.8rem;">(optional)</span></label>
+              <div style="border: 2px dashed var(--border); border-radius: var(--radius-md); padding: 1.5rem; text-align: center; cursor: pointer; position: relative;" id="photo-drop-zone">
+                <input type="file" id="issue-photo" accept="image/*" style="position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;">
+                <p style="color: var(--text-muted); font-size: 0.875rem; margin: 0;" id="photo-label">📷 Click or drag an image here</p>
+                <img id="photo-preview" src="" alt="" style="display: none; max-height: 150px; margin-top: 0.75rem; border-radius: var(--radius-md); object-fit: cover;">
+              </div>
             </div>
 
             <button type="submit" class="btn btn-primary" style="width: 100%;">Submit Report</button>
@@ -111,12 +142,14 @@ export class StudentModule {
   async renderDashboard() {
     const pendingCount = this.issues.filter(i => i.status === 'pending' || i.status === 'in_progress').length;
     const resolvedCount = this.issues.filter(i => i.status === 'resolved').length;
-    
+
+    const firstName = this.user.name ? this.user.name.split(' ')[0] : 'Student';
+
     const content = `
       <div class="fade-in">
         <header style="margin-bottom: 2.5rem; display: flex; justify-content: space-between; align-items: flex-end;">
           <div>
-            <h1 style="font-size: 2.5rem; margin-bottom: 0.5rem;" class="text-gradient">Hello, ${this.user.name.split(' ')[0]}!</h1>
+            <h1 style="font-size: 2.5rem; margin-bottom: 0.5rem;" class="text-gradient">Hello, ${firstName}!</h1>
             <p style="color: var(--text-muted);">How can we help you with your hostel maintenance today?</p>
           </div>
           <button class="btn btn-primary" id="open-report-modal">
@@ -167,7 +200,7 @@ export class StudentModule {
               <h3 style="font-size: 1rem; margin-bottom: 0.5rem;">Maintenance Hours</h3>
               <p style="font-size: 0.875rem; color: var(--text-muted);">Weekdays: 8:00 AM - 5:00 PM<br>Weekends: Emergency Only</p>
             </div>
-            
+
             <div class="glass-card" style="padding: 1.5rem;">
               <h3 style="font-size: 1rem; margin-bottom: 0.5rem;">Important</h3>
               <p style="font-size: 0.875rem; color: var(--text-muted);">Please ensure your room is accessible if you've reported an internal issue.</p>
@@ -258,11 +291,30 @@ export class StudentModule {
     const reportModal = document.getElementById('report-modal');
     const detailsModal = document.getElementById('student-details-modal');
 
-    // Report Modal
+    // Report Modal open/close
     document.getElementById('open-report-modal')?.addEventListener('click', () => reportModal.classList.add('active'));
     document.getElementById('close-report-modal')?.addEventListener('click', () => reportModal.classList.remove('active'));
 
-    // Details Modal Logic
+    // Photo preview
+    const photoInput = document.getElementById('issue-photo');
+    if (photoInput) {
+      photoInput.addEventListener('change', () => {
+        const file = photoInput.files[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const preview = document.getElementById('photo-preview');
+            const label = document.getElementById('photo-label');
+            preview.src = e.target.result;
+            preview.style.display = 'block';
+            label.textContent = `📷 ${file.name}`;
+          };
+          reader.readAsDataURL(file);
+        }
+      });
+    }
+
+    // Details Modal
     document.querySelectorAll('.show-request-details').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         const id = e.currentTarget.getAttribute('data-id');
@@ -296,11 +348,11 @@ export class StudentModule {
              ${issue.status === 'pending' ? `<button class="btn btn-danger" style="flex: 1;" id="cancel-request">Cancel Request</button>` : ''}
           </div>
         `;
-        
+
         detailsModal.classList.add('active');
 
         document.getElementById('close-details-inner').onclick = () => detailsModal.classList.remove('active');
-        
+
         const cancelBtn = document.getElementById('cancel-request');
         if (cancelBtn) {
           cancelBtn.onclick = async () => {
@@ -332,7 +384,7 @@ export class StudentModule {
     if (form) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const submitBtn = form.querySelector('button');
+        const submitBtn = form.querySelector('button[type="submit"]');
         submitBtn.disabled = true;
         submitBtn.textContent = 'Submitting...';
 
@@ -346,7 +398,17 @@ export class StudentModule {
         };
 
         try {
-          await api.createIssue(issueData);
+          const newIssue = await api.createIssue(issueData);
+
+          const photoInput = document.getElementById('issue-photo');
+          if (photoInput && photoInput.files.length > 0) {
+            const formData = new FormData();
+            formData.append('photo', photoInput.files[0]);
+            await api.uploadPhoto(newIssue.id, formData).catch((err) => {
+              console.warn('Photo upload failed:', err);
+            });
+          }
+
           toast.success('Issue reported successfully!');
           reportModal.classList.remove('active');
           this.activeTab = 'requests';

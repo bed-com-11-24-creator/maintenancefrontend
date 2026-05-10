@@ -1,11 +1,20 @@
 import { api } from '../services/api.js';
 import { Layout } from './layout.js';
 import { toast } from '../services/notifications.js';
+import { NotificationsModule } from './notifications.module.js';
 
 export class AdminModule {
   constructor(container, user) {
     this.container = container;
-    this.user = user;
+    // Normalize user fields from uppercase to lowercase
+    this.user = {
+      id: user.ID || user.id,
+      name: user.FULL_NAME || user.name,
+      email: user.EMAIL || user.email,
+      role: (user.ROLE || user.role || '').toLowerCase(),
+      regNumber: user.REG_NUMBER || user.regNumber,
+      phone: user.PHONE || user.phone,
+    };
     this.activeTab = 'dashboard';
     this.issues = [];
     this.workers = [];
@@ -14,6 +23,17 @@ export class AdminModule {
   }
 
   async render() {
+    // Notifications tab — delegate entirely to NotificationsModule
+    if (this.activeTab === 'notifications') {
+      const mod = new NotificationsModule(this.container, this.user, (tab) => {
+        this.activeTab = tab;
+        this.listenersAttached = false; // reset so admin listeners re-attach on return
+        this.render();
+      });
+      await mod.render();
+      return;
+    }
+
     if (this.activeTab === 'dashboard') {
       await this.renderDashboard();
     } else if (this.activeTab === 'issues') {
@@ -23,7 +43,7 @@ export class AdminModule {
     } else if (this.activeTab === 'inventory') {
       await this.renderInventory();
     }
-    
+
     // Ensure Modals exist
     this.ensureModals();
 
@@ -109,10 +129,10 @@ export class AdminModule {
         </header>
 
         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; margin-bottom: 3rem;">
-          ${this.statCard('Open Pending', this.stats.pending, 'warning')}
-          ${this.statCard('In Progress', this.stats.in_progress, 'primary')}
-          ${this.statCard('Resolved', this.stats.resolved, 'success')}
-          ${this.statCard('System Users', '---', 'secondary')}
+          ${this.statCard('Open Pending', this.stats.pending ?? 0, 'warning')}
+          ${this.statCard('In Progress', this.stats.in_progress ?? 0, 'primary')}
+          ${this.statCard('Resolved', this.stats.resolved ?? 0, 'success')}
+          ${this.statCard('System Users', this.stats.users ?? 0, 'secondary')}
         </div>
 
         <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 2rem;">
@@ -155,7 +175,15 @@ export class AdminModule {
 
   async renderAllIssues() {
     this.issues = await api.getIssues();
-    this.workers = (await api.getUsers()).filter(u => u.role === 'worker');
+    const allUsers = await api.getUsers().catch(() => []);
+    this.workers = allUsers
+      .filter(u => (u.role || u.ROLE || '').toLowerCase() === 'worker')
+      .map(u => ({
+        id: u.ID || u.id,
+        name: u.FULL_NAME || u.name,
+        email: u.EMAIL || u.email,
+        role: (u.ROLE || u.role || '').toLowerCase(),
+      }));
 
     const content = `
       <div class="fade-in">
@@ -209,7 +237,14 @@ export class AdminModule {
   }
 
   async renderUsers() {
-    const users = await api.getUsers();
+    const rawUsers = await api.getUsers().catch(() => []);
+    const users = rawUsers.map(u => ({
+      id: u.ID || u.id,
+      name: u.FULL_NAME || u.name,
+      email: u.EMAIL || u.email,
+      role: (u.ROLE || u.role || '').toLowerCase(),
+    }));
+
     const content = `
       <div class="fade-in">
         <h1 style="margin-bottom: 2rem;">User Management</h1>
@@ -247,14 +282,14 @@ export class AdminModule {
 
   async renderInventory() {
     const inventory = await api.getInventory().catch(() => []);
-    
+
     const content = `
       <div class="fade-in">
         <header style="margin-bottom: 2rem; display: flex; justify-content: space-between; align-items: center;">
           <h1 style="margin: 0;">Inventory Hub</h1>
           <button class="btn btn-primary" id="add-inventory-btn">+ New Item</button>
         </header>
-        
+
         <div class="glass-card" style="padding: 0;">
           <table style="width: 100%; border-collapse: collapse;">
             <thead>
@@ -311,7 +346,6 @@ export class AdminModule {
       this.listenersAttached = true;
     }
 
-    // Modal persistent listeners - use onclick to avoid duplicates
     const invModal = document.getElementById('inventory-modal');
     const detailsModal = document.getElementById('details-modal');
 
@@ -335,7 +369,6 @@ export class AdminModule {
       };
     }
 
-    // Re-attachable listeners (items that are re-rendered)
     document.querySelectorAll('.assign-worker').forEach(select => {
       select.onchange = async (e) => {
         const issueId = e.target.getAttribute('data-issue-id');
@@ -354,29 +387,107 @@ export class AdminModule {
         const issue = this.issues.find(i => i.id == id);
         if (!issue) return;
 
-        const timeline = await api.getTimeline(id).catch(() => []);
-
         document.getElementById('modal-issue-id').textContent = `MNT-${issue.id}`;
+        document.getElementById('modal-body').innerHTML = `<p style="color: var(--text-muted); text-align: center; padding: 2rem;">Loading...</p>`;
+        detailsModal.classList.add('active');
+
+        const [timeline, photos] = await Promise.all([
+          api.getTimeline(id).catch(() => []),
+          api.getPhotos(id).catch(() => []),
+        ]);
+
+        const photoUrls = photos
+          .map(p => p.URL || p.url)
+          .filter(Boolean)
+          .map(url => url.startsWith('http') ? url : `http://localhost:3000${url}`);
+
         document.getElementById('modal-body').innerHTML = `
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
             <div class="glass-card" style="padding: 1rem; background: rgba(255,255,255,0.03);">
               <p style="font-size: 0.75rem; color: var(--text-muted);">Reporter</p>
-              <p style="font-weight: 600;">${issue.student?.name || 'Unknown'}</p>
+              <p style="font-weight: 600;">${issue.student?.name || issue.STUDENT_NAME || issue.student_name || 'Unknown'}</p>
             </div>
             <div class="glass-card" style="padding: 1rem; background: rgba(255,255,255,0.03);">
               <p style="font-size: 0.75rem; color: var(--text-muted);">Status</p>
               <p style="font-weight: 600; text-transform: capitalize;">${issue.status.replace('_', ' ')}</p>
             </div>
-          </div>
-          
-          <div>
-            <h4 style="margin-bottom: 0.5rem;">System Timeline</h4>
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 150px; overflow-y: auto;">
-              ${timeline.map(t => `<p style="font-size: 0.8rem;"><strong>${t.event}</strong> - ${t.description}</p>`).join('')}
+            <div class="glass-card" style="padding: 1rem; background: rgba(255,255,255,0.03);">
+              <p style="font-size: 0.75rem; color: var(--text-muted);">Category</p>
+              <p style="font-weight: 600; text-transform: capitalize;">${issue.category || issue.CATEGORY || '—'}</p>
+            </div>
+            <div class="glass-card" style="padding: 1rem; background: rgba(255,255,255,0.03);">
+              <p style="font-size: 0.75rem; color: var(--text-muted);">Urgency</p>
+              <p style="font-weight: 600; text-transform: capitalize;">${issue.urgency || issue.URGENCY || '—'}</p>
             </div>
           </div>
+
+          ${(issue.description || issue.DESCRIPTION) ? `
+          <div>
+            <h4 style="margin-bottom: 0.5rem; font-size: 0.875rem; color: var(--text-muted);">Description</h4>
+            <p style="font-size: 0.875rem; line-height: 1.6;">${issue.description || issue.DESCRIPTION}</p>
+          </div>
+          ` : ''}
+
+          <div>
+            <h4 style="margin-bottom: 0.75rem;">
+              📷 Attached Photos
+              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: normal; margin-left: 0.5rem;">${photoUrls.length} photo${photoUrls.length !== 1 ? 's' : ''}</span>
+            </h4>
+            ${photoUrls.length ? `
+              <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0.75rem;">
+                ${photoUrls.map(url => `
+                  <a href="${url}" target="_blank" title="Click to open full size">
+                    <img
+                      src="${url}"
+                      alt="Issue photo"
+                      style="width: 100%; height: 140px; object-fit: cover; border-radius: var(--radius-md); border: 1px solid var(--border); cursor: pointer; transition: opacity 0.2s;"
+                      onmouseover="this.style.opacity='0.8'"
+                      onmouseout="this.style.opacity='1'"
+                      onerror="this.parentElement.innerHTML='<p style=\\'font-size:0.75rem;color:var(--text-muted);padding:0.5rem;\\'>Image unavailable</p>'"
+                    >
+                  </a>
+                `).join('')}
+              </div>
+            ` : `
+              <p style="font-size: 0.875rem; color: var(--text-muted); padding: 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); text-align: center;">
+                No photos attached to this issue.
+              </p>
+            `}
+          </div>
+
+          <div>
+            <h4 style="margin-bottom: 0.75rem;">System Timeline</h4>
+            <div style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 180px; overflow-y: auto;">
+              ${timeline.length ? timeline.map(t => `
+                <div style="font-size: 0.8rem; padding: 0.5rem 0.75rem; border-left: 2px solid var(--primary); background: rgba(255,255,255,0.02); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;">
+                  <strong>${t.EVENT_TYPE || t.event_type || t.event}</strong>
+                  ${t.NOTE || t.note ? `<span style="color: var(--text-muted);"> — ${t.NOTE || t.note}</span>` : ''}
+                </div>
+              `).join('') : '<p style="font-size: 0.875rem; color: var(--text-muted);">No timeline entries yet.</p>'}
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 1rem; align-items: center; padding-top: 0.5rem; border-top: 1px solid var(--border);">
+            <select id="modal-status-select" style="flex: 1; font-size: 0.875rem;">
+              <option value="pending"    ${(issue.status || issue.STATUS) === 'pending'     ? 'selected' : ''}>Pending</option>
+              <option value="in_progress"${(issue.status || issue.STATUS) === 'in_progress' ? 'selected' : ''}>In Progress</option>
+              <option value="resolved"   ${(issue.status || issue.STATUS) === 'resolved'    ? 'selected' : ''}>Resolved</option>
+            </select>
+            <button class="btn btn-primary" id="modal-update-status" style="white-space: nowrap;">Update Status</button>
+          </div>
         `;
-        detailsModal.classList.add('active');
+
+        document.getElementById('modal-update-status').onclick = async () => {
+          const newStatus = document.getElementById('modal-status-select').value;
+          try {
+            await api.updateIssue(issue.id, { status: newStatus });
+            toast.success('Status updated!');
+            detailsModal.classList.remove('active');
+            this.render();
+          } catch (err) {
+            toast.error('Error: ' + err.message);
+          }
+        };
       };
     });
 
@@ -398,7 +509,6 @@ export class AdminModule {
       };
     });
 
-    // Simple assignments for closing buttons
     if (document.getElementById('close-details-modal')) document.getElementById('close-details-modal').onclick = () => detailsModal.classList.remove('active');
     if (document.getElementById('close-inventory-modal')) document.getElementById('close-inventory-modal').onclick = () => invModal.classList.remove('active');
     if (document.getElementById('add-inventory-btn')) document.getElementById('add-inventory-btn').onclick = () => invModal.classList.add('active');

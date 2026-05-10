@@ -1,17 +1,34 @@
 import { api } from '../services/api.js';
 import { Layout } from './layout.js';
 import { toast } from '../services/notifications.js';
+import { NotificationsModule } from './notifications.module.js';
 
 export class WorkerModule {
   constructor(container, user) {
     this.container = container;
-    this.user = user;
+    this.user = {
+      id: user.ID || user.id,
+      name: user.FULL_NAME || user.name,
+      email: user.EMAIL || user.email,
+      role: (user.ROLE || user.role || '').toLowerCase(),
+      regNumber: user.REG_NUMBER || user.regNumber,
+      phone: user.PHONE || user.phone,
+    };
     this.activeTab = 'dashboard';
     this.tasks = [];
   }
 
   async render() {
-    // Workers see issues assigned to them
+    // Notifications tab — delegate entirely to NotificationsModule
+    if (this.activeTab === 'notifications') {
+      const mod = new NotificationsModule(this.container, this.user, (tab) => {
+        this.activeTab = tab;
+        this.render();
+      });
+      await mod.render();
+      return;
+    }
+
     const allIssues = await api.getIssues().catch(() => []);
     this.tasks = allIssues.filter(i => i.worker?.id == this.user.id);
 
@@ -20,8 +37,7 @@ export class WorkerModule {
     } else if (this.activeTab === 'tasks') {
       await this.renderTasks();
     }
-    
-    // Ensure modal exists
+
     if (!document.getElementById('worker-task-modal')) {
       const modalWrapper = document.createElement('div');
       modalWrapper.innerHTML = this.getTaskModalHtml();
@@ -51,11 +67,12 @@ export class WorkerModule {
     const activeTasks = this.tasks.filter(t => t.status === 'in_progress').length;
     const pendingTasks = this.tasks.filter(t => t.status === 'pending').length;
     const completedTasks = this.tasks.filter(t => t.status === 'resolved').length;
+    const firstName = this.user.name ? this.user.name.split(' ')[0] : 'Worker';
 
     const content = `
       <div class="fade-in">
         <header style="margin-bottom: 2.5rem;">
-          <h1 style="font-size: 2.5rem;" class="text-gradient">Welcome back, ${this.user.name.split(' ')[0]}</h1>
+          <h1 style="font-size: 2.5rem;" class="text-gradient">Welcome back, ${firstName}</h1>
           <p style="color: var(--text-muted);">You have ${activeTasks + pendingTasks} active assignments today.</p>
         </header>
 
@@ -110,16 +127,14 @@ export class WorkerModule {
                 <span class="badge badge-${task.status.replace('_', '-')}">${task.status.replace('_', ' ')}</span>
                 <span style="font-size: 0.75rem; color: var(--text-muted);">#MNT-${task.id}</span>
               </div>
-              
               <h3 style="margin-bottom: 0.5rem;">${task.title}</h3>
               <p style="font-size: 0.875rem; color: var(--text-muted); margin-bottom: 1rem;">
                 <strong>Location:</strong> ${task.block}, Room ${task.roomNumber}<br>
                 <strong>Urgency:</strong> ${task.urgency.toUpperCase()}
               </p>
-              
               <div style="margin-top: auto; display: flex; gap: 0.5rem; padding-top: 1rem;">
                 <button class="btn btn-primary show-task-details" data-id="${task.id}" style="flex: 2;">Manage</button>
-                <button class="btn btn-ghost update-status" data-id="${task.id}" data-status="${task.status === 'pending' ? 'in_progress' : 'resolved'}" style="flex: 1; border: 1px solid var(--border);">
+                <button class="btn btn-ghost quick-update-status" data-id="${task.id}" data-status="${task.status === 'pending' ? 'in_progress' : 'resolved'}" style="flex: 1; border: 1px solid var(--border);">
                   ${task.status === 'pending' ? 'Start' : 'Finish'}
                 </button>
               </div>
@@ -160,6 +175,7 @@ export class WorkerModule {
     const modal = document.getElementById('worker-task-modal');
     const closeBtn = document.getElementById('close-task-modal');
 
+    // Open task details modal
     document.querySelectorAll('.show-task-details').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         const id = e.currentTarget.getAttribute('data-id');
@@ -188,23 +204,22 @@ export class WorkerModule {
             </div>
           </div>
 
-          <form id="timeline-form" style="display: flex; gap: 0.5rem;">
-            <input type="text" id="timeline-description" placeholder="Add a status update (e.g. Parts ordered)..." required>
-            <button type="submit" class="btn btn-primary" style="white-space: nowrap;">Post</button>
-          </form>
+          <div style="display: flex; gap: 0.5rem;">
+            <input type="text" id="timeline-description" placeholder="Add a status update (e.g. Parts ordered)..." style="flex: 1;">
+            <button class="btn btn-primary" id="post-timeline-btn" style="white-space: nowrap;">Post</button>
+          </div>
 
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 1rem;">
-            <button class="btn btn-success update-status" data-id="${task.id}" data-status="resolved">Complete Task</button>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+            <button class="btn btn-success" id="complete-task-btn">Complete Task</button>
             <button class="btn btn-ghost" style="border: 1px solid var(--border);" id="close-modal-inner">Back</button>
           </div>
         `;
-        
+
         modal.classList.add('active');
 
-        // Inner form listener
-        document.getElementById('timeline-form').addEventListener('submit', async (formE) => {
-          formE.preventDefault();
-          const desc = document.getElementById('timeline-description').value;
+        document.getElementById('post-timeline-btn').onclick = async () => {
+          const desc = document.getElementById('timeline-description').value.trim();
+          if (!desc) return toast.error('Please enter an update message.');
           try {
             await api.addTimelineEntry(task.id, { event: 'Worker Update', description: desc });
             toast.success('Update posted!');
@@ -213,20 +228,32 @@ export class WorkerModule {
           } catch (err) {
             toast.error('Error: ' + err.message);
           }
-        });
-        
+        };
+
+        document.getElementById('complete-task-btn').onclick = async () => {
+          if (!confirm('Mark this task as resolved?')) return;
+          try {
+            await api.updateIssue(task.id, { status: 'resolved' });
+            toast.success('Task marked as resolved!');
+            modal.classList.remove('active');
+            this.render();
+          } catch (err) {
+            toast.error('Error: ' + err.message);
+          }
+        };
+
         document.getElementById('close-modal-inner').onclick = () => modal.classList.remove('active');
       });
     });
 
-    document.querySelectorAll('.update-status').forEach(btn => {
+    // Quick status update buttons on task cards
+    document.querySelectorAll('.quick-update-status').forEach(btn => {
       btn.addEventListener('click', async (e) => {
         const id = e.target.getAttribute('data-id');
         const status = e.target.getAttribute('data-status');
         try {
           await api.updateIssue(id, { status });
-          toast.success(`Status updated to ${status}`);
-          modal.classList.remove('active');
+          toast.success(`Status updated to ${status.replace('_', ' ')}`);
           this.render();
         } catch (error) {
           toast.error('Error: ' + error.message);
